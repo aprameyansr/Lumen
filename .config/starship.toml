@@ -9,17 +9,17 @@ $character"""
 # CHARACTER (PROMPT SYMBOL)
 # --------------------------
 [character]
-success_symbol = "[   ](bold fg:#b66dde)"
-error_symbol   = "[   ](bold fg:#516891)"
+success_symbol = "[   ](bold fg:#ff5641)"
+error_symbol   = "[   ](bold fg:#496e91)"
 
 # --------------------------
 # GIT BRANCH
 # --------------------------
 [git_branch]
 symbol = "󰘬"
-style = "bg:#516891 fg:#f0f5ff"
+style = "bg:#496e91 fg:#eef6ff"
 truncation_length = 12
-format = "󰜥 [](bold fg:#516891)[$symbol $branch]($style)[ ](bold fg:#516891)"
+format = "󰜥 [](bold fg:#496e91)[$symbol $branch]($style)[ ](bold fg:#496e91)"
 
 # --------------------------
 # DIRECTORY
@@ -27,8 +27,8 @@ format = "󰜥 [](bold fg:#516891)[$symbol $branch]($style)[ ](bold fg:#51
 [directory]
 home_symbol = "  "
 read_only = "  "
-style = "bg:#102346 fg:#f0f5ff"
-format = '[](bold fg:#102346)[󰉋 $path]($style)[](bold fg:#102346)'
+style = "bg:#032847 fg:#eef6ff"
+format = '[](bold fg:#032847)[󰉋 $path]($style)[](bold fg:#032847)'
 
 [directory.substitutions]
 "Desktop" = "  "
@@ -44,15 +44,15 @@ format = '[](bold fg:#102346)[󰉋 $path]($style)[](bold fg:#102346)'
 # --------------------------
 [cmd_duration]
 min_time = 0
-style = "bg:#b66dde fg:#f0f5ff"
-format = '[](bold fg:#b66dde)[󰪢 $duration]($style)[](bold fg:#b66dde)'
+style = "bg:#ff5641 fg:#eef6ff"
+format = '[](bold fg:#ff5641)[󰪢 $duration]($style)[](bold fg:#ff5641)'
 
 # --------------------------
 # HOSTNAME
 # --------------------------
 [hostname]
-style = "bg:#1e3867 fg:#f0f5ff"
-format = "[](bold fg:#1e3867)[•$hostname]($style)[](bold fg:#1e3867)"
+style = "bg:#0b3e67 fg:#eef6ff"
+format = "[](bold fg:#0b3e67)[•$hostname]($style)[](bold fg:#0b3e67)"
 ssh_only = false
 disabled = false
 
@@ -60,8 +60,8 @@ disabled = false
 # USERNAME
 # --------------------------
 [username]
-style_user = "bold bg:#0c1f41 fg:#f0f5ff"
-format = "[](bold fg:#0c1f41)[$user]($style)[](bold fg:#0c1f41)"
+style_user = "bold bg:#002441 fg:#eef6ff"
+format = "[](bold fg:#002441)[$user]($style)[](bold fg:#002441)"
 show_always = true
 
 # --------------------------
@@ -79,5 +79,5 @@ detect_extensions = []
 detect_files = []
 detect_folders = []
 symbol = ""
-style = "bg:#602a7c fg:#d4dff1"
-format = '[](bold fg:#602a7c)[$symbol ($virtualenv)]($style)[](bold fg:#602a7c)'
+style = "bg:#890800 fg:#d0e0f0"
+format = '[](bold fg:#890800)[$symbol ($virtualenv)]($style)[](bold fg:#890800)'
