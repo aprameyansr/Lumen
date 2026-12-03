@@ -37,9 +37,11 @@ ShellRoot {
     }
 
     Component.onCompleted: {
-        // Restore saved keep-awake and audio settings by instantiating the singletons.
+        // Restore saved keep-awake and audio settings by instantiating the singletons;
+        // Events starts the Proton Calendar reminder poller.
         void Awake.on;
         void Sound.eq;
+        void Events.calendars;
         refresh();
     }
 

@@ -48,7 +48,7 @@ PillSurface {
 
     readonly property real gridW: 282 * s
     readonly property real weatherW: 152 * s
-    readonly property real editorW: 196 * s
+    readonly property real editorW: 232 * s
     readonly property real gutter: 16 * s
 
     readonly property bool weatherShown: Weather.ready
@@ -270,8 +270,15 @@ PillSurface {
         selEndDate = "";
     }
 
-    onActiveChanged: if (active)
-        resetToday()
+    onActiveChanged: if (active) {
+        resetToday();
+        Events.show(viewYear, viewMonth);
+    }
+    /** Proton events are fetched per month; a jump that moves both is coalesced into one fetch. */
+    onViewMonthChanged: if (active)
+        Events.show(viewYear, viewMonth)
+    onViewYearChanged: if (active)
+        Events.show(viewYear, viewMonth)
 
     Item {
         id: weather
@@ -903,12 +910,16 @@ PillSurface {
         property string titleVal: ""
 
         /**
-         * recur is "" / "month" / "year". It suggests yearly by itself once the
+         * recur is "" / "week" / "month" / "year". It suggests yearly by itself once the
          * title reads like a birthday and then stays as the user left it after they
          * work the Repeat toggle by hand (recurManual).
          */
         property string recur: ""
         property bool recurManual: false
+
+        /** Proton calendar the add goes to; "" follows the account default. */
+        property string cal: ""
+        readonly property string calPicked: cal.length > 0 ? cal : Events.defaultCal
 
         /** Suggest yearly for a birthday title, unless the user already chose. */
         function autoRecur() {
@@ -933,20 +944,32 @@ PillSurface {
             return /^\d{1,2}:\d{2}$/.test(v) ? v : "";
         }
 
-        /** Add the form's event when a title is set, then reset the inputs. */
+        /** "9:00" → "09:00", the form Proton expects. */
+        function padTime(t) {
+            return t.length === 4 ? "0" + t : t;
+        }
+
+        /**
+         * Save the form's event to Proton when a title is set. The inputs clear only
+         * once Proton confirms; on failure they stay so the add can be retried.
+         */
         function commit() {
-            if (titleVal.trim().length === 0)
+            if (titleVal.trim().length === 0 || Events.saving)
                 return;
-            var t = editor.mode === "timed" ? editor.cleanTime(startVal) : "";
-            var e = editor.mode === "timed" ? editor.cleanTime(endVal) : "";
-            Events.add(root.selectedDate, editor.recur !== "" ? "" : root.selEndDate, t, e, titleVal.trim(), editor.recur);
-            clearForm();
-            titleField.forceActiveFocus();
+            var t = editor.mode === "timed" ? editor.padTime(editor.cleanTime(startVal)) : "";
+            var e = t.length > 0 ? editor.padTime(editor.cleanTime(endVal)) : "";
+            Events.add(root.selectedDate, editor.recur !== "" ? "" : root.selEndDate, t, e, titleVal.trim(), editor.recur, editor.calPicked, function (ok) {
+                if (!ok)
+                    return;
+                editor.clearForm();
+                titleField.forceActiveFocus();
+            });
         }
 
         onWidthChanged: if (width < 1) {
             clearForm();
             mode = "allday";
+            cal = "";
         }
 
         Column {
@@ -972,6 +995,18 @@ PillSurface {
                 width: parent.width
                 height: 1
                 color: Theme.hair
+            }
+
+            /** Proton sync state: an error in the warm tone, otherwise a quiet note while busy. */
+            Text {
+                width: parent.width
+                visible: text.length > 0
+                text: Events.error.length > 0 ? Events.error : (Events.saving ? "saving to Proton…" : (Events.loading ? "syncing…" : ""))
+                color: Events.error.length > 0 ? Theme.vermLit : Theme.faint
+                font.family: Theme.font
+                font.pixelSize: 9.5 * root.s
+                font.weight: Font.Medium
+                wrapMode: Text.Wrap
             }
 
             /** Capped so a day stacked with events scrolls instead of growing the surface. */
@@ -1012,7 +1047,10 @@ PillSurface {
                                 width: edList.width
                                 height: evBody.implicitHeight + 12 * root.s
                                 radius: Motion.rSmall * root.s
-                                color: evArea.hovered ? Theme.frameBg : "transparent"
+                                color: evArea.hovered || asking ? Theme.frameBg : "transparent"
+
+                                /** ✕ on an occurrence of a repeating event asks: this day, the whole series, or cancel. */
+                                property bool asking: false
 
                                 /** "all day" or "09:00–10:00", a date span when multi-day, "every year" when recurring. */
                                 readonly property string meta: {
@@ -1023,11 +1061,17 @@ PillSurface {
                                     var e = evRow.modelData.endTime || "";
                                     var timePart = t.length === 0 ? "all day" : (e.length > 0 ? t + "–" + e : t);
                                     var base = datePart.length > 0 ? datePart + " · " + timePart : timePart;
+                                    if (Events.calendars.length > 1 && evRow.modelData.calName)
+                                        base = evRow.modelData.calName + " · " + base;
                                     var r = evRow.modelData.recur;
                                     if (r === "year")
                                         return "every year · " + base;
                                     if (r === "month")
                                         return "every month · " + base;
+                                    if (r === "week")
+                                        return "every week · " + base;
+                                    if (r === "day")
+                                        return "every day · " + base;
                                     return base;
                                 }
 
@@ -1069,6 +1113,65 @@ PillSurface {
                                         wrapMode: Text.Wrap
                                         elide: Text.ElideRight
                                     }
+
+                                    Flow {
+                                        width: parent.width
+                                        visible: evRow.asking
+                                        topPadding: 4 * root.s
+                                        spacing: 5 * root.s
+
+                                        Repeater {
+                                            model: [
+                                                {
+                                                    label: "This day",
+                                                    act: "one"
+                                                },
+                                                {
+                                                    label: "Series",
+                                                    act: "all"
+                                                },
+                                                {
+                                                    label: "Cancel",
+                                                    act: "keep"
+                                                }
+                                            ]
+
+                                            Rectangle {
+                                                id: askBtn
+                                                required property var modelData
+                                                readonly property bool danger: modelData.act !== "keep"
+                                                width: askLabel.implicitWidth + 12 * root.s
+                                                height: 20 * root.s
+                                                radius: Motion.rSmall * root.s
+                                                color: askArea.containsMouse ? (askBtn.danger ? Qt.alpha(Theme.vermLit, 0.18) : Theme.frameBg) : "transparent"
+                                                border.width: 1
+                                                border.color: askBtn.danger ? Qt.alpha(Theme.vermLit, 0.45) : Theme.frameBorder
+
+                                                Text {
+                                                    id: askLabel
+                                                    anchors.centerIn: parent
+                                                    text: askBtn.modelData.label
+                                                    color: askBtn.danger ? Theme.vermLit : Theme.dim
+                                                    font.family: Theme.font
+                                                    font.pixelSize: 9.5 * root.s
+                                                    font.weight: Font.Bold
+                                                    font.letterSpacing: 0.3 * root.s
+                                                }
+
+                                                MouseArea {
+                                                    id: askArea
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: {
+                                                        evRow.asking = false;
+                                                        if (askBtn.modelData.act !== "keep")
+                                                            Events.remove(evRow.modelData, askBtn.modelData.act === "all");
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
 
                                 Item {
@@ -1099,7 +1202,12 @@ PillSurface {
                                         anchors.margins: -5 * root.s
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: Events.remove(evRow.modelData.id)
+                                        onClicked: {
+                                            if (evRow.modelData.occ && evRow.modelData.occ.length > 0)
+                                                evRow.asking = !evRow.asking;
+                                            else
+                                                Events.remove(evRow.modelData, false);
+                                        }
                                     }
                                 }
                             }
@@ -1170,7 +1278,7 @@ PillSurface {
                     width: 28 * root.s
                     height: 28 * root.s
                     radius: Motion.rSmall * root.s
-                    readonly property bool armed: editor.titleVal.trim().length > 0
+                    readonly property bool armed: editor.titleVal.trim().length > 0 && !Events.saving
                     color: addArea.containsMouse && armed ? Qt.alpha(Theme.vermLit, 0.22) : (armed ? Qt.alpha(Theme.vermLit, 0.12) : Theme.frameBg)
                     border.width: 1
                     border.color: armed ? Qt.alpha(Theme.vermLit, 0.5) : Theme.frameBorder
@@ -1311,6 +1419,10 @@ PillSurface {
                         value: ""
                     },
                     {
+                        label: "Weekly",
+                        value: "week"
+                    },
+                    {
                         label: "Monthly",
                         value: "month"
                     },
@@ -1328,6 +1440,20 @@ PillSurface {
                         root.pickingEnd = false;
                     }
                 }
+            }
+
+            /** Which Proton calendar the add goes to; shown once there is a choice. */
+            SettingsSeg {
+                s: root.s
+                visible: Events.calendars.length > 1
+                options: Events.calendars.map(function (c) {
+                    return {
+                        label: c.name,
+                        value: c.id
+                    };
+                })
+                value: editor.calPicked
+                onPicked: v => editor.cal = v
             }
 
             /**
