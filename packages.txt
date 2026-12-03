@@ -72,6 +72,9 @@ vulkan-intel                # Intel GPU Vulkan driver; use vulkan-radeon (AMD) o
 xorg-xrandr                 # XWayland primary monitor after a display swap
 hyprshot                    # Print: region screenshot
 hyprpicker                  # Super+Shift+C: colour picker
+# Not a package, so paru can't install it: proton-cal (Proton Calendar sync and
+# reminders on the calendar page) comes from its GitHub releases. See README.md,
+# "Proton Calendar".
 
 # ── fonts ───────────────────────────────────────────────────────────────
 inter-font                  # the pill's UI font

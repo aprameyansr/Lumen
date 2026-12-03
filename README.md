@@ -39,10 +39,11 @@ pages, fixes and styling on top.
 
 ## Features
 
-- **Pages:** launcher, clipboard, emoji, mixer, sound (EQ, AutoEQ, per-app volume), media, calendar with weather, clock (stopwatch, timer, world clock), keep awake, recorder, system monitor, Wi-Fi, Bluetooth, battery, power, wallpaper picker, settings
+- **Pages:** launcher, clipboard, emoji, mixer, sound (EQ, AutoEQ, per-app volume), media, calendar with weather and Proton Calendar sync, clock (stopwatch, timer, world clock), keep awake, recorder, system monitor, Wi-Fi, Bluetooth, battery, power, wallpaper picker, settings
 - **Colours from your wallpaper** for the pill, Hyprland, lock screen, kitty, fish, starship, Spotify and (optionally) GTK apps
 - **Frosted glass** GTK and Zen Browser styling
 - **Dictation:** hold Right Alt, talk, let go, and your words appear in whatever app has focus. Fully offline (Whisper on the GPU), transcribes while you're still talking so even long takes finish about a second after you let go, understands voice commands for lists, quotes, brackets and lettered parts, learns how you say names, and has its own tray icon
+- **Proton Calendar:** see, add and delete your Proton events from the calendar page, with reminders that pop up even in Do Not Disturb
 - **Keyboard first:** every page works with the arrow keys, Enter and Esc
 
 **Stack:** Hyprland (Lua) · Quickshell · kitty + fish + starship · PipeWire · awww + mpvpaper · hyprlock + hypridle
@@ -214,6 +215,45 @@ Set `prefs_path` in `~/.config/spicetify/config-xpui.ini` to your own home folde
 
 Click the town name in the calendar to set your location.
 
+### Proton Calendar
+
+The calendar page reads and writes your [Proton Calendar](https://proton.me/calendar)
+through [`proton-cal`](https://github.com/cheeseandcereal/proton-cal), an
+unofficial CLI that does Proton's end-to-end encryption on your machine. It
+works on a free Proton account. Proton has no official calendar API, so a
+change on Proton's side can break it until `proton-cal` is updated.
+
+1. **Install `proton-cal`.** It isn't in the Arch repos or the AUR, so take the
+   release binary and check it against the published checksums (use
+   `proton-cal_linux_arm64` on ARM):
+
+   ```sh
+   cd /tmp
+   curl -LO https://github.com/cheeseandcereal/proton-cal/releases/latest/download/proton-cal_linux_amd64
+   curl -LO https://github.com/cheeseandcereal/proton-cal/releases/latest/download/checksums.txt
+   sha256sum -c --ignore-missing checksums.txt
+   install -Dm755 proton-cal_linux_amd64 ~/.local/bin/proton-cal
+   ```
+
+2. **Sign in** once in a terminal: `proton-cal login`. It asks for your
+   username, password and 2FA code (and sometimes a CAPTCHA in the browser).
+   Your password isn't stored; only a session and a derived key are kept in
+   `~/.config/proton-cal/`, readable only by you.
+3. **Restart the pill:** `lumen restart`.
+
+What you get:
+
+- Events from your own calendars on the month grid and in the day list.
+  Subscribed calendars (holidays and other feeds) are left out.
+- **Add** an event from the day editor: all day or timed, a span of days, and
+  **Once / Weekly / Monthly / Yearly**. When you have more than one calendar,
+  pick which one it's saved to.
+- **✕ deletes** in Proton. On a repeating event it asks **This day** or **Series**.
+- **Reminders:** each event's notification reminders (or the calendar's
+  defaults) pop up as critical notifications, so they show even in Do Not
+  Disturb and stay until dismissed. Email reminders are still sent by Proton.
+  The pill checks for new events every 5 minutes.
+
 ## Dictation
 
 Hold **Right Alt** and talk. The clock in the pill turns into live mic bars,
@@ -371,6 +411,8 @@ To update: `git pull` in `~/lumen`, copy the configs again (step 4) and
 - **Right Alt does nothing:** run the dictation setup above, check **Settings → Dictation** is on, and `lumen log` for errors.
 - **"Whisper couldn't start" notification:** dictation switched to Parakeet. "isn't installed" means the setup didn't finish, so run it again; "the GPU driver may be missing" means install your GPU's Vulkan driver, then rebuild Whisper. If the build itself failed, the reason is in `~/.local/share/lumen-dictate/.build/build.log`.
 - **Dictation types the wrong words:** teach names under **Vocabulary**; those words also become hints for Whisper. If your GPU can't run Whisper well, try Parakeet.
+- **Calendar says "Not signed in to Proton":** run `proton-cal login` in a terminal.
+- **Proton events or reminders don't show:** check `proton-cal events --days 7` works in a terminal; any error there is the cause.
 - **Dictation uses too much RAM:** unload the model from its tray icon, or lower `IDLE` in `dictated.py`.
 
 ## Credits
