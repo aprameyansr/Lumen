@@ -173,7 +173,7 @@ cmd_sync() {
     sec "Sync · $DOTFILES"
     gap
 
-    for dir in fastfetch fish fontconfig hypr kitty quickshell spicetify; do
+    for dir in fastfetch fish fontconfig hypr kitty quickshell satty spicetify; do
         [ -d "$CFG/$dir" ] || { row "${faint}skip  .config/$dir (missing)${rst}"; continue; }
         mkdir -p "$DOTFILES/.config/$dir"
         rsync -a --delete --exclude='*.bak*' --delete-excluded \
