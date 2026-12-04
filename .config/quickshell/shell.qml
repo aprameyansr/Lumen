@@ -132,6 +132,9 @@ ShellRoot {
         root.peekMon = root.peekMon === mon ? "" : mon;
     }
 
+    /** Region screenshot (test): `qs ipc call snip screenshot`. */
+    Snip {}
+
     /** Dictation key, driveable without the bind: `qs ipc call dictate press` / `release` / `cancel`. */
     IpcHandler {
         target: "dictate"

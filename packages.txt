@@ -70,7 +70,8 @@ shaderc                     # glslc: builds Whisper dictation for your GPU (setu
 vulkan-icd-loader           # Vulkan, for Whisper dictation on the GPU
 vulkan-intel                # Intel GPU Vulkan driver; use vulkan-radeon (AMD) or nvidia-utils (NVIDIA) instead
 xorg-xrandr                 # XWayland primary monitor after a display swap
-hyprshot                    # Print: region screenshot
+grim                        # Print: freezes each monitor for the region screenshot
+satty                       # screenshot annotation (right-click or Annotate)
 hyprpicker                  # Super+Shift+C: colour picker
 # Not a package, so paru can't install it: proton-cal (Proton Calendar sync and
 # reminders on the calendar page) comes from its GitHub releases. See README.md,

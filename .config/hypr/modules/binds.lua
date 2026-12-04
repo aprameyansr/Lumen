@@ -99,7 +99,7 @@ hl.bind(mod .. " + SHIFT + S", hl.dsp.exec_cmd(os.getenv("HOME") .. "/.config/hy
 -- Screenshots & Color Tools
 -- ============================================================================
 
-hl.bind("Print", hl.dsp.exec_cmd("hyprshot -m region --freeze"))
+hl.bind("Print", hl.dsp.exec_cmd("qs ipc call snip screenshot"))
 hl.bind(mod .. " + SHIFT + C", hl.dsp.exec_cmd("hyprpicker -a"))
 
 -- ============================================================================

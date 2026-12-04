@@ -31,6 +31,16 @@ hl.window_rule({
 
 -- File pickers (zenity, browsers, etc.) open through the GTK portal; keep them a
 -- compact centered float instead of filling the screen.
+-- Satty (screenshot annotate) opens as a centred float so it never re-tiles the
+-- workspace around itself.
+hl.window_rule({
+    name   = "satty-float",
+    match  = { class = "^(com\\.gabm\\.satty)$" },
+    float  = true,
+    size   = "monitor_w*0.75 monitor_h*0.75",
+    center = true,
+})
+
 hl.window_rule({
     name   = "portal-picker-size",
     match  = { class = "^(xdg-desktop-portal-gtk)$" },

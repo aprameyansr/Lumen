@@ -1,0 +1,10 @@
+/* Let satty pick up the frosted glass from ~/.config/gtk-4.0/glass.css.
+   Satty's built-in stylesheet paints the canvas backdrop solid black and gives
+   the toolbar container a second background on top of the window colour;
+   clearing both leaves the window's translucent glass as the only base, like
+   other GTK apps. Toolbars keep the theme's headerbar tint. */
+.inner_box,
+.outer_box,
+.overlay {
+    background-color: transparent;
+}
