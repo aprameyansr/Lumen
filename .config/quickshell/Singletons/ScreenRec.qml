@@ -16,9 +16,10 @@ import Quickshell.Io
  * two resolvers, each emitting `targetReady(token)` on a valid pick or
  * `targetAborted()` on cancel: `prepareScreen(name)` resolves synchronously to a
  * monitor connector name (`-w DP-1`, falling back to `-w screen`);
- * `prepareWindow()` feeds the Hyprland client rectangles to `slurp` for one
- * combined Window / Region pick — clicking a window snaps to it, dragging draws
- * a freeform region — and resolves to that `WxH+X+Y` geometry. Only after
+ * `prepareWindow()` asks the Snip region selector (Snip.qml) for one combined
+ * Window / Region pick — clicking a window snaps to it, dragging draws a
+ * freeform region, a whole monitor resolves to its name — and resolves to that
+ * `WxH+X+Y` geometry or connector name. Only after
  * `targetReady` does the surface run its countdown and call `start(token)`, so
  * the order is pick → countdown → record. Audio uses gsr's device aliases (`default_output` for desktop,
  * `default_input` for the mic) so no device id is ever hardcoded; the surface's
@@ -205,7 +206,9 @@ Singleton {
      * True while a recording is live or a region/window picker is still up, so
      * the surface and the resolvers never stack a second pick on a busy backend.
      */
-    readonly property bool picking: windowProc.running
+    /** True while Snip's selector is up for a Window / Region pick. */
+    property bool regionPicking: false
+    readonly property bool picking: regionPicking
     readonly property bool busy: recording || recProc.running || picking
 
     /**
@@ -220,16 +223,26 @@ Singleton {
     }
 
     /**
-     * Feed the Hyprland client rectangles to `slurp` so the user picks at
-     * leisure with nothing recording yet: clicking a window snaps to that
-     * window, dragging draws a freeform region (one combined Window / Region
-     * pick, like a screenshot tool). Announces the chosen `WxH+X+Y` geometry, or
-     * aborts on cancel / non-zero exit (the user pressed Escape).
+     * Ask Snip's region selector for a pick at leisure with nothing recording
+     * yet: clicking a window snaps to it, dragging draws a freeform region,
+     * Enter or Screen takes a whole monitor. Snip answers through
+     * `regionPicked()`; an empty token means the pick was cancelled.
      */
+    signal regionPickRequested
     function prepareWindow() {
         if (busy)
             return;
-        windowProc.running = true;
+        regionPicking = true;
+        regionPickRequested();
+    }
+    function regionPicked(token) {
+        if (!regionPicking)
+            return;
+        regionPicking = false;
+        if (token && token.length > 0)
+            targetReady(token);
+        else
+            targetAborted();
     }
 
     function buildArgs(captureToken, file) {
@@ -343,31 +356,6 @@ Singleton {
                 if (dir.length > 0)
                     Flags.recordDir = dir;
             }
-        }
-    }
-
-    /**
-     * Combined Window / Region picker: feeds each Hyprland client's current
-     * rectangle to `slurp`, so clicking a window snaps to its `WxH+X+Y` geometry
-     * while dragging draws a freeform region. The rectangle is captured
-     * statically, so a window moved or resized after the pick is not followed.
-     * Empty pick or non-zero exit (Escape) aborts.
-     */
-    Process {
-        id: windowProc
-        command: ["sh", "-c", "hyprctl clients -j | jq -r '.[] | \"\\(.at[0]),\\(.at[1]) \\(.size[0])x\\(.size[1])\"' | slurp -f \"%wx%h+%x+%y\""]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                var geom = this.text.trim();
-                if (geom.length > 0)
-                    root.targetReady(geom);
-                else
-                    root.targetAborted();
-            }
-        }
-        onExited: function (exitCode) {
-            if (exitCode !== 0)
-                root.targetAborted();
         }
     }
 

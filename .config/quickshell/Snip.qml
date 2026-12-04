@@ -33,7 +33,9 @@ Scope {
     property bool preparing: false
     property bool leaving: false
     property bool instant: false
+    /** "copy" | "edit" for screenshots; "record" when the recorder asks for a region pick. */
     property string mode: "copy"
+    readonly property bool recordPick: mode === "record"
     property bool spaceHeld: false
     property string stamp: ""
     property var ready: []
@@ -95,6 +97,8 @@ Scope {
         }
         if (preparing)
             return;
+        if (modeArg === "record" && ScreenRec.recording)
+            return;
         mode = modeArg;
         instant = now;
         stamp = Date.now().toString();
@@ -109,6 +113,8 @@ Scope {
     function cancel() {
         if (!open)
             return;
+        if (recordPick)
+            ScreenRec.regionPicked("");
         open = false;
         leaving = false;
         Quickshell.execDetached(["bash", "-c", 'rm -f -- "$1"/"$2"-*.ppm', "snip", runDir, stamp]);
@@ -118,6 +124,10 @@ Scope {
     function capture(win, x, y, w, h, annotate) {
         if (leaving)
             return;
+        if (recordPick) {
+            resolvePick(win, x, y, w, h, false);
+            return;
+        }
         const X = Math.max(0, Math.round(x * win.rx));
         const Y = Math.max(0, Math.round(y * win.ry));
         const W = Math.min(win.physW - X, Math.round((x + w) * win.rx) - X);
@@ -131,7 +141,29 @@ Scope {
         closeLater.restart();
     }
 
+    /**
+     * Record mode: hand the recorder the same token slurp used to give it, a
+     * WxH+X+Y region in global logical coordinates, or the monitor's connector
+     * name for a whole screen (gpu-screen-recorder's native `-w DP-1`).
+     */
+    function resolvePick(win, x, y, w, h, whole) {
+        const W = Math.round(w), H = Math.round(h);
+        if (!whole && (W < 2 || H < 2)) {
+            cancel();
+            return;
+        }
+        const token = whole ? win.mon : W + "x" + H + "+" + Math.round(win.monX + x) + "+" + Math.round(win.monY + y);
+        leaving = true;
+        Quickshell.execDetached(["bash", "-c", 'rm -f -- "$1"/"$2"-*.ppm', "snip", runDir, stamp]);
+        closeLater.restart();
+        ScreenRec.regionPicked(token);
+    }
+
     function captureScreen(win, annotate) {
+        if (recordPick) {
+            resolvePick(win, 0, 0, win.sw, win.sh, true);
+            return;
+        }
         capture(win, 0, 0, win.sw, win.sh, annotate);
     }
 
@@ -196,6 +228,8 @@ esac
             }
             if (!data || !data.ok || data.ok.length === 0) {
                 Quickshell.execDetached(["notify-send", "-a", "Screenshot", "-u", "critical", "Screenshot failed", "grim could not capture the screen."]);
+                if (root.recordPick)
+                    ScreenRec.regionPicked("");
                 return;
             }
             root.hypr = {
@@ -220,7 +254,11 @@ esac
     Timer {
         id: prepGuard
         interval: 6000
-        onTriggered: root.preparing = false
+        onTriggered: {
+            if (root.preparing && root.recordPick)
+                ScreenRec.regionPicked("");
+            root.preparing = false;
+        }
     }
 
     /** Chrome fades out first, then the frozen frames drop. */
@@ -247,6 +285,18 @@ esac
         function onRawEvent(event) {
             if (event.name === "configreloaded")
                 root.applyLayerRule();
+        }
+    }
+
+    /** The recorder's Window / Region pick runs through this selector instead of slurp. */
+    Connections {
+        target: ScreenRec
+        function onRegionPickRequested() {
+            if (root.open || root.preparing) {
+                ScreenRec.regionPicked("");
+                return;
+            }
+            root.start("record", false);
         }
     }
 
@@ -281,6 +331,9 @@ esac
                 screen: slot.modelData
                 readonly property string mon: slot.modelData.name
                 readonly property real sw: slot.modelData.width
+                readonly property var hmon: root.hypr.monitors.find(mm => mm.name === mon) || null
+                readonly property real monX: hmon ? hmon.x : slot.modelData.x
+                readonly property real monY: hmon ? hmon.y : slot.modelData.y
                 readonly property real sh: slot.modelData.height
                 readonly property real s: (sh / 1080) * Flags.uiScale
                 readonly property int physW: img.sourceSize.width
@@ -522,7 +575,7 @@ esac
                         } else if (k === Qt.Key_Return || k === Qt.Key_Enter || k === Qt.Key_F) {
                             const target = root.wins[root.hoverScreen] || win;
                             root.captureScreen(target, root.mode === "edit" || (event.modifiers & Qt.ShiftModifier));
-                        } else if (k === Qt.Key_A) {
+                        } else if (k === Qt.Key_A && !root.recordPick) {
                             root.mode = root.mode === "edit" ? "copy" : "edit";
                         } else
                             return;
@@ -818,7 +871,18 @@ esac
                             anchors.centerIn: parent
                             spacing: 6 * win.s
 
+                            // Recorder pick: a fixed label stands in for the Capture / Annotate switch.
+                            SnipButton {
+                                visible: root.recordPick
+                                s: win.s
+                                glyph: "record"
+                                label: "Record"
+                                selected: true
+                                activeFocusOnTab: false
+                                enabled: false
+                            }
                             SnipSeg {
+                                visible: !root.recordPick
                                 s: win.s
                                 current: root.mode
                                 options: [
@@ -874,7 +938,7 @@ esac
                             running: true
                         }
                         Repeater {
-                            model: [["Esc", "cancel"], ["Enter", "full screen"], ["Space", "move"], ["Shift", "annotate"], ["Tab", "toolbar"]]
+                            model: root.recordPick ? [["Esc", "cancel"], ["Enter", "full screen"], ["Space", "move"], ["Tab", "toolbar"]] : [["Esc", "cancel"], ["Enter", "full screen"], ["Space", "move"], ["Shift", "annotate"], ["Tab", "toolbar"]]
                             delegate: Row {
                                 id: hintItem
                                 required property var modelData
@@ -1010,15 +1074,15 @@ esac
                 height: width
                 SnipGlyph {
                     anchors.fill: parent
-                    visible: btn.glyph !== "monitor" && btn.glyph !== "close"
+                    visible: btn.glyph !== "monitor" && btn.glyph !== "close" && btn.glyph !== "record"
                     name: btn.glyph
                     color: btn.selected ? Theme.vermLit : Theme.iconDim
                 }
                 GlyphIcon {
                     anchors.fill: parent
-                    visible: btn.glyph === "monitor" || btn.glyph === "close"
+                    visible: btn.glyph === "monitor" || btn.glyph === "close" || btn.glyph === "record"
                     name: btn.glyph
-                    color: Theme.iconDim
+                    color: btn.selected ? Theme.vermLit : Theme.iconDim
                 }
             }
             Text {
