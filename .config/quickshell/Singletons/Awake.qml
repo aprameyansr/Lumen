@@ -1,6 +1,7 @@
 pragma Singleton
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 
 /**
@@ -14,6 +15,13 @@ import Quickshell.Io
  * through Flags, so a shell restart resumes the countdown. A deadline missed by
  * more than a couple of minutes (the machine slept through it) just ends the
  * session instead of firing a shutdown on wake.
+ *
+ * With the lid held awake, closing it blanks the displays and switches off any
+ * keyboard backlight, and opening it brings both back, the keyboard at the
+ * level it had. Nothing is machine-specific: the lid comes from logind's
+ * LidClosed signal, keyboard lights are every LED the kernel names
+ * *kbd_backlight, and they are written through logind so no root or udev rule
+ * is needed. Laptops without one just skip that part.
  */
 Singleton {
     id: root
@@ -224,6 +232,89 @@ Singleton {
 
     Process {
         id: endCmd
+        command: []
+    }
+
+    /** Closing the lid blanks and darkens only while it is being held awake. */
+    readonly property bool lidHeld: Flags.keepAwake && Flags.awakeLid !== "sleep"
+    property bool lidClosed: false
+    /** Set once a close was handled, so the open restores even if the session ended in between. */
+    property bool lidDimmed: false
+    /** Keyboard backlight levels saved at close, as [name, level, name, level, ...]. */
+    property var kbdSaved: []
+
+    /** Built-in panels sit behind the lid; with any other screen on, leave the displays alone. */
+    function externalOn() {
+        return Hyprland.monitors.values.some(function (m) {
+            return !/^(eDP|LVDS|DSI)/.test(m.name) && !(m.lastIpcObject && m.lastIpcObject.disabled);
+        });
+    }
+
+    function onLid(closed) {
+        if (closed === root.lidClosed)
+            return;
+        root.lidClosed = closed;
+        if (closed) {
+            if (!root.lidHeld || root.lidDimmed)
+                return;
+            root.lidDimmed = true;
+            kbdOff.running = true;
+            if (!root.externalOn())
+                Hyprland.dispatch("hl.dsp.dpms({ action = 'off' })");
+        } else if (root.lidDimmed) {
+            root.lidDimmed = false;
+            Hyprland.dispatch("hl.dsp.dpms({ action = 'on' })");
+            // A close and open faster than the save finishes restores from its handler instead.
+            if (!kbdOff.running)
+                root.restoreKbd();
+        }
+    }
+
+    function restoreKbd() {
+        var saved = root.kbdSaved;
+        root.kbdSaved = [];
+        if (!saved.length)
+            return;
+        kbdOn.command = ["sh", "-c", "while [ $# -gt 1 ]; do busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto org.freedesktop.login1.Session SetBrightness ssu leds \"$1\" \"$2\" >/dev/null 2>&1; shift 2; done", "sh"].concat(saved);
+        kbdOn.running = true;
+    }
+
+    /** Watches logind for the lid; it only needs to run while a close or open has work to do. */
+    Process {
+        running: root.lidHeld || root.lidDimmed
+        command: ["gdbus", "monitor", "--system", "--dest", "org.freedesktop.login1", "--object-path", "/org/freedesktop/login1"]
+        stdout: SplitParser {
+            onRead: line => {
+                var m = /'LidClosed': <(true|false)>/.exec(line);
+                if (m)
+                    root.onLid(m[1] === "true");
+            }
+        }
+        onRunningChanged: if (!running && !root.lidDimmed)
+            root.lidClosed = false
+    }
+
+    /** Prints "name level" for each lit keyboard backlight, then turns it off. */
+    Process {
+        id: kbdOff
+        command: ["sh", "-c", "for d in /sys/class/leds/*kbd_backlight*; do [ -r \"$d/brightness\" ] || continue; n=${d##*/}; v=$(cat \"$d/brightness\"); [ \"$v\" -gt 0 ] 2>/dev/null || continue; echo \"$n $v\"; busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto org.freedesktop.login1.Session SetBrightness ssu leds \"$n\" 0 >/dev/null 2>&1; done"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                var out = [];
+                this.text.trim().split("\n").forEach(function (l) {
+                    var f = l.trim().split(" ");
+                    if (f.length === 2)
+                        out.push(f[0], f[1]);
+                });
+                root.kbdSaved = out;
+                if (!root.lidDimmed)
+                    root.restoreKbd();
+            }
+        }
+    }
+
+    Process {
+        id: kbdOn
         command: []
     }
 
