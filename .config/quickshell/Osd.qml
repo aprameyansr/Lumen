@@ -173,6 +173,8 @@ Item {
     function flash(which) {
         if (!armed || suppressed || !allowed(which))
             return false;
+        if (Awake.lidQuiet && (which === "brightness" || which === "workspace"))
+            return false;
         if (which !== "workspace" && !onFocusedMonitor)
             return false;
         if (which === "track" && flashing && (kind === "volume" || kind === "brightness"))

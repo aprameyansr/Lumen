@@ -24,6 +24,71 @@ printf '%s\n' "$WPDIR" >"$RESOLVED"
 # No-op mode for the QML side: re-resolve the folder and exit before touching any daemon state.
 [ "${1:-}" = "resolve" ] && exit 0
 
+# Each mpvpaper video listens on an mpv IPC socket here, named per output.
+MPV_SOCK_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+
+# Freeze mode for a closed lid (Keep awake): "pause" stops every animated
+# wallpaper, the awww daemon's gifs and each mpvpaper video, and prints what it
+# paused one per line; "resume" takes those lines back as arguments and
+# unpauses only them, so a video that was already paused stays paused. Both
+# stay silent and succeed when there is nothing to pause.
+if [ "${1:-}" = "pause" ] || [ "${1:-}" = "resume" ]; then
+  mode=$1
+  shift
+  if [ "$mode" = "pause" ]; then
+    if pgrep -x awww-daemon >/dev/null 2>&1 && awww pause >/dev/null 2>&1; then
+      echo awww
+    fi
+    set -- "$MPV_SOCK_DIR"/lumen-mpvpaper-*.sock
+  else
+    for a in "$@"; do
+      [ "$a" = "awww" ] && { awww unpause >/dev/null 2>&1 || true; }
+    done
+  fi
+  python3 - "$mode" "$@" <<'PY' 2>/dev/null || true
+import json, os, socket, sys
+
+mode, paths = sys.argv[1], sys.argv[2:]
+
+
+def call(path, *cmd):
+    """One mpv IPC request, skipping the event lines mpv interleaves with replies."""
+    s = socket.socket(socket.AF_UNIX)
+    s.settimeout(1)
+    try:
+        s.connect(path)
+        s.sendall((json.dumps({"command": list(cmd), "request_id": 1}) + "\n").encode())
+        buf = b""
+        while True:
+            chunk = s.recv(4096)
+            if not chunk:
+                raise OSError("mpv closed the socket")
+            buf += chunk
+            *lines, buf = buf.split(b"\n")
+            for line in lines:
+                reply = json.loads(line)
+                if reply.get("request_id") == 1:
+                    return reply
+    finally:
+        s.close()
+
+
+for p in paths:
+    if not p.endswith(".sock") or not os.path.exists(p):
+        continue
+    try:
+        if mode == "pause":
+            if call(p, "get_property", "pause").get("data") is False:
+                call(p, "set_property", "pause", True)
+                print(p, flush=True)
+        else:
+            call(p, "set_property", "pause", False)
+    except (OSError, ValueError):
+        pass
+PY
+  exit 0
+fi
+
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/lumen/lumen-wallpaper"
 MAP="${XDG_STATE_HOME:-$HOME/.local/state}/lumen/lumen-wallpaper-map"
 BAG="${XDG_STATE_HOME:-$HOME/.local/state}/lumen/lumen-wallpaper-bag"
@@ -229,7 +294,8 @@ sync_videos() {
 
   while IFS=$'\t' read -r o pic; do
     [ -n "$o" ] || continue
-    setsid -f mpvpaper -p -o "no-audio loop-file=inf hwdec=auto panscan=1.0 --load-scripts=no" "$o" "$pic" >/dev/null 2>&1
+    sock="$MPV_SOCK_DIR/lumen-mpvpaper-${o//[^A-Za-z0-9_-]/_}.sock"
+    setsid -f mpvpaper -p -o "no-audio loop-file=inf hwdec=auto panscan=1.0 --load-scripts=no input-ipc-server=$sock" "$o" "$pic" >/dev/null 2>&1
   done <<<"$desired"
 }
 

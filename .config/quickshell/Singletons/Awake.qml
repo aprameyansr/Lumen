@@ -16,12 +16,11 @@ import Quickshell.Io
  * more than a couple of minutes (the machine slept through it) just ends the
  * session instead of firing a shutdown on wake.
  *
- * With the lid held awake, closing it blanks the displays and switches off any
- * keyboard backlight, and opening it brings both back, the keyboard at the
- * level it had. Nothing is machine-specific: the lid comes from logind's
- * LidClosed signal, keyboard lights are every LED the kernel names
- * *kbd_backlight, and they are written through logind so no root or udev rule
- * is needed. Laptops without one just skip that part.
+ * With the lid held awake, closing it darkens the screen and keyboard lights
+ * and opening it brings them back at the levels they had (see onLid). Nothing
+ * is machine-specific: the lid comes from logind's LidClosed signal, lights are
+ * every sysfs backlight and every LED the kernel names *kbd_backlight, written
+ * through logind so no root or udev rule is needed.
  */
 Singleton {
     id: root
@@ -235,13 +234,32 @@ Singleton {
         command: []
     }
 
-    /** Closing the lid blanks and darkens only while it is being held awake. */
+    /**
+     * Closing a held-awake lid darkens the machine without stopping the
+     * compositor: the panel's backlight goes to 0 and it shows an empty named
+     * workspace, so nothing on it redraws (hidden windows get no frame
+     * callbacks) yet screenshots still work, which a DPMS-off output would hang.
+     * Keyboard lights go off too. Opening it puts every level and the workspace
+     * back, and pulls any window opened meanwhile onto that workspace. An
+     * animated wallpaper (awww gif or mpvpaper video) would keep that empty
+     * workspace redrawing, so wallpaper.sh pauses it for as long as the lid is
+     * shut. With an external screen on, only the keyboard lights change.
+     */
     readonly property bool lidHeld: Flags.keepAwake && Flags.awakeLid !== "sleep"
     property bool lidClosed: false
     /** Set once a close was handled, so the open restores even if the session ended in between. */
     property bool lidDimmed: false
-    /** Keyboard backlight levels saved at close, as [name, level, name, level, ...]. */
-    property var kbdSaved: []
+    /** Raised across a lid change so the OSD doesn't flash brightness or the workspace switch. */
+    property bool lidQuiet: false
+    /** Lights saved at close, as [class, name, level, ...] for sysfs backlight and leds devices. */
+    property var lightsSaved: []
+    /** Workspace to return to on open, as a focus selector; empty when the screen was left alone. */
+    property string lidReturn: ""
+    /** Wallpapers the close paused, as wallpaper.sh printed them, so the open only resumes those. */
+    property var wallPaused: []
+    readonly property string wallScript: Quickshell.env("HOME") + "/.config/hypr/scripts/wallpaper.sh"
+
+    readonly property string lidWs: "lid"
 
     /** Built-in panels sit behind the lid; with any other screen on, leave the displays alone. */
     function externalOn() {
@@ -258,25 +276,63 @@ Singleton {
             if (!root.lidHeld || root.lidDimmed)
                 return;
             root.lidDimmed = true;
-            kbdOff.running = true;
-            if (!root.externalOn())
-                Hyprland.dispatch("hl.dsp.dpms({ action = 'off' })");
+            root.lidQuiet = true;
+            quietEnd.stop();
+            var screen = !root.externalOn();
+            var ws = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.activeWorkspace : null;
+            root.lidReturn = (screen && ws) ? (ws.id > 0 ? String(ws.id) : "name:" + ws.name) : "";
+            lightsOff.command = ["sh", "-c", lightsOff.script, "sh", screen ? "1" : "0"];
+            lightsOff.running = true;
+            if (root.lidReturn) {
+                Hyprland.dispatch('hl.dsp.focus({workspace="name:' + root.lidWs + '"})');
+                wallPause.running = true;
+            }
         } else if (root.lidDimmed) {
             root.lidDimmed = false;
-            Hyprland.dispatch("hl.dsp.dpms({ action = 'on' })");
+            // As with the lights, a pause still running resumes from its own handler.
+            if (!wallPause.running)
+                root.resumeWall();
+            if (root.lidReturn) {
+                var back = root.lidReturn;
+                root.lidReturn = "";
+                Hyprland.toplevels.values.forEach(function (t) {
+                    if (t.workspace && t.workspace.name === root.lidWs) {
+                        var addr = t.address.indexOf("0x") === 0 ? t.address : "0x" + t.address;
+                        Hyprland.dispatch('hl.dsp.window.move({ workspace = "' + back + '", follow = false, window = "address:' + addr + '" })');
+                    }
+                });
+                var cur = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.activeWorkspace : null;
+                if (!cur || cur.name === root.lidWs)
+                    Hyprland.dispatch('hl.dsp.focus({workspace="' + back + '"})');
+            }
             // A close and open faster than the save finishes restores from its handler instead.
-            if (!kbdOff.running)
-                root.restoreKbd();
+            if (!lightsOff.running)
+                root.restoreLights();
         }
     }
 
-    function restoreKbd() {
-        var saved = root.kbdSaved;
-        root.kbdSaved = [];
-        if (!saved.length)
-            return;
-        kbdOn.command = ["sh", "-c", "while [ $# -gt 1 ]; do busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto org.freedesktop.login1.Session SetBrightness ssu leds \"$1\" \"$2\" >/dev/null 2>&1; shift 2; done", "sh"].concat(saved);
-        kbdOn.running = true;
+    function resumeWall() {
+        var paused = root.wallPaused;
+        root.wallPaused = [];
+        if (paused.length)
+            Quickshell.execDetached(["sh", "-c", "\"$0\" resume \"$@\" >/dev/null 2>&1", root.wallScript].concat(paused));
+    }
+
+    function restoreLights() {
+        var saved = root.lightsSaved;
+        root.lightsSaved = [];
+        if (saved.length) {
+            lightsOn.command = ["sh", "-c", "while [ $# -gt 2 ]; do busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto org.freedesktop.login1.Session SetBrightness ssu \"$1\" \"$2\" \"$3\" >/dev/null 2>&1; shift 3; done", "sh"].concat(saved);
+            lightsOn.running = true;
+        }
+        quietEnd.restart();
+    }
+
+    /** Lets the restored levels and workspace land before the OSD reacts again. */
+    Timer {
+        id: quietEnd
+        interval: 1500
+        onTriggered: root.lidQuiet = false
     }
 
     /** Watches logind for the lid; it only needs to run while a close or open has work to do. */
@@ -294,28 +350,50 @@ Singleton {
             root.lidClosed = false
     }
 
-    /** Prints "name level" for each lit keyboard backlight, then turns it off. */
+    /**
+     * Prints "class name level" for each lit keyboard light (and, when $1 is 1,
+     * each screen backlight), then sets it to 0 through logind, which lets the
+     * session user write it without root.
+     */
     Process {
-        id: kbdOff
-        command: ["sh", "-c", "for d in /sys/class/leds/*kbd_backlight*; do [ -r \"$d/brightness\" ] || continue; n=${d##*/}; v=$(cat \"$d/brightness\"); [ \"$v\" -gt 0 ] 2>/dev/null || continue; echo \"$n $v\"; busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto org.freedesktop.login1.Session SetBrightness ssu leds \"$n\" 0 >/dev/null 2>&1; done"]
+        id: lightsOff
+        readonly property string script: "off() { for d in $2; do [ -r \"$d/brightness\" ] || continue; n=${d##*/}; v=$(cat \"$d/brightness\"); [ \"$v\" -gt 0 ] 2>/dev/null || continue; echo \"$1 $n $v\"; busctl call org.freedesktop.login1 /org/freedesktop/login1/session/auto org.freedesktop.login1.Session SetBrightness ssu \"$1\" \"$n\" 0 >/dev/null 2>&1; done; }; off leds '/sys/class/leds/*kbd_backlight*'; [ \"$1\" = 1 ] && off backlight '/sys/class/backlight/*'; true"
+        command: []
         stdout: StdioCollector {
             onStreamFinished: {
                 var out = [];
                 this.text.trim().split("\n").forEach(function (l) {
                     var f = l.trim().split(" ");
-                    if (f.length === 2)
-                        out.push(f[0], f[1]);
+                    if (f.length === 3)
+                        out.push(f[0], f[1], f[2]);
                 });
-                root.kbdSaved = out;
+                root.lightsSaved = out;
                 if (!root.lidDimmed)
-                    root.restoreKbd();
+                    root.restoreLights();
             }
         }
     }
 
     Process {
-        id: kbdOn
+        id: lightsOn
         command: []
+    }
+
+    /** Pauses animated wallpapers and keeps the list wallpaper.sh prints of what it paused. */
+    Process {
+        id: wallPause
+        command: ["sh", "-c", "[ -x \"$0\" ] && \"$0\" pause 2>/dev/null; true", root.wallScript]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                root.wallPaused = this.text.split("\n").map(function (l) {
+                    return l.trim();
+                }).filter(function (l) {
+                    return l.length > 0;
+                });
+                if (!root.lidDimmed)
+                    root.resumeWall();
+            }
+        }
     }
 
     /**
