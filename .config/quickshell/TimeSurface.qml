@@ -1,12 +1,14 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import "Singletons"
 
 /**
  * 時 CLOCK & WEATHER sub-surface: the pill clock's 24/12 hour format and
  * seconds, the date style (each choice previews today), the date language, the
- * calendar's first weekday and the temperature unit. Everything persists
+ * calendar's first weekday, the temperature unit and the weather town (blank
+ * follows the IP location; the field shows the town in use). Everything persists
  * through Flags. Reached from the settings index; morphs back on the back
  * chevron.
  */
@@ -81,6 +83,13 @@ SettingsSurface {
             },
             set: function (v) {
                 Flags.weatherUnit = v;
+            }
+        },
+        {
+            item: townRow,
+            kind: "action",
+            run: function () {
+                townField.edit();
             }
         }
     ]
@@ -230,7 +239,6 @@ SettingsSurface {
             surface: root
             name: "Temperature"
             icon: "sun"
-            last: true
 
             SettingsSeg {
                 s: root.s
@@ -246,6 +254,90 @@ SettingsSurface {
                 ]
                 value: Flags.weatherUnit
                 onPicked: v => Flags.weatherUnit = v
+            }
+        }
+
+        /**
+         * Town for the forecast. IP lookup only ever lands on the ISP's city, so
+         * typing a name geocodes it through Open-Meteo instead; Enter saves, Esc
+         * backs out, and saving it blank returns to the automatic location.
+         */
+        SettingsRow {
+            id: townRow
+            surface: root
+            name: "Town"
+            sub: "Leave blank to follow your location"
+            captionOnFocus: true
+            icon: "cloud"
+            last: true
+
+            Rectangle {
+                width: 112 * root.s
+                height: 26 * root.s
+                radius: 8 * root.s
+                color: townField.activeFocus ? Theme.frameBg : "transparent"
+                border.width: 1
+                border.color: townField.activeFocus ? Qt.alpha(Theme.vermLit, 0.45) : Theme.hairSoft
+                Behavior on border.color {
+                    ColorAnimation {
+                        duration: Motion.fast
+                    }
+                }
+
+                TextField {
+                    id: townField
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10 * root.s
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10 * root.s
+                    anchors.verticalCenter: parent.verticalCenter
+                    background: null
+                    padding: 0
+                    horizontalAlignment: TextInput.AlignRight
+                    color: activeFocus || Flags.weatherCity.length > 0 ? Theme.cream : Theme.subtle
+                    font.family: Theme.font
+                    font.pixelSize: 10.5 * root.s
+                    font.weight: Font.Bold
+                    font.letterSpacing: 0.3 * root.s
+                    text: Flags.weatherCity.length > 0 ? Flags.weatherCity : Weather.city
+                    placeholderText: activeFocus ? "Automatic" : (Weather.city.length > 0 ? Weather.city : "Automatic")
+                    placeholderTextColor: Theme.faint
+                    selectByMouse: true
+                    selectionColor: Theme.verm
+                    maximumLength: 48
+
+                    function edit() {
+                        text = Flags.weatherCity;
+                        forceActiveFocus();
+                        selectAll();
+                    }
+                    function done() {
+                        text = Qt.binding(() => Flags.weatherCity.length > 0 ? Flags.weatherCity : Weather.city);
+                        focus = false;
+                    }
+
+                    onActiveFocusChanged: {
+                        if (activeFocus) {
+                            if (Flags.weatherCity.length === 0)
+                                text = "";
+                        } else {
+                            done();
+                        }
+                    }
+                    onAccepted: {
+                        Flags.weatherCity = text.trim();
+                        done();
+                    }
+                    Keys.onEscapePressed: done()
+                    Keys.onUpPressed: e => {
+                        done();
+                        e.accepted = false;
+                    }
+                    Keys.onDownPressed: e => {
+                        done();
+                        e.accepted = false;
+                    }
+                }
             }
         }
 

@@ -13,7 +13,9 @@ import "Singletons"
  * row, day cells sized to exactly the rows the month needs). Today keeps its warm
  * frame and the Ame ring; a day that holds a stored event marks its number warm
  * with a small ember dot. To the left, when Weather.ready, a slim panel shows the
- * current temperature, the condition kanji and city, and the next few hours. To
+ * current temperature, condition and feels-like, the last update with a refresh
+ * tap (R), today's high/low and humidity, the AQI, a rain line only when rain is still
+ * ahead today, and the next four days from tomorrow; the town is set in Clock & weather. To
  * the right, selecting a day slides open an editor listing that day's events with
  * a delete tap and an add form (start, end, title).
  *
@@ -111,7 +113,8 @@ PillSurface {
     /** The weather panel and the editor each add their column plus a divider gutter only when visible. */
     implicitWidth: gridW + (weatherShown ? weatherW + gutter : 0) + (editorShown ? editorW + gutter : 0)
 
-    implicitHeight: editorShown ? Math.max(gridHeight, edCol.implicitHeight) : gridHeight
+    /** The weather column only grows the pill when a rain line pushes it past the grid. */
+    implicitHeight: Math.max(editorShown ? Math.max(gridHeight, edCol.implicitHeight) : gridHeight, weatherShown ? wxCol.implicitHeight : 0)
 
     readonly property bool todayVisible: viewMonth === today.getMonth() && viewYear === today.getFullYear()
 
@@ -329,102 +332,147 @@ PillSurface {
                         }
                     }
                     Text {
-                        text: Weather.labelFor(Weather.codeNow)
+                        width: Math.min(implicitWidth, wxCol.width - 41 * root.s)
+                        elide: Text.ElideRight
+                        text: Weather.labelFor(Weather.codeNow) + "  ·  Feels " + Weather.feelsNow + "°"
                         color: Theme.subtle
                         font.family: Theme.font
                         font.pixelSize: 10 * root.s
-                        font.weight: Font.Medium
-                    }
-                    Text {
-                        visible: Weather.updatedAt > 0
-                        topPadding: 2 * root.s
-                        text: "Updated " + Clocks.wallTime(Weather.updatedAt)
-                        color: Theme.faint
-                        font.family: Theme.font
-                        font.pixelSize: 8.5 * root.s
                         font.weight: Font.Medium
                         font.features: {
                             "tnum": 1
                         }
                     }
+                    /**
+                     * Last fetch time with a refresh tap beside it (R on the
+                     * keyboard). The glyph turns while a fetch is in flight and
+                     * always finishes its turn; a failed refresh keeps the last
+                     * readings and reads "Offline".
+                     */
+                    Row {
+                        visible: Weather.updatedAt > 0
+                        topPadding: 2 * root.s
+                        spacing: 4 * root.s
+
+                        Text {
+                            anchors.verticalCenter: refreshBtn.verticalCenter
+                            text: (Weather.offline ? "Offline · " : "Updated ") + Clocks.wallTime(Weather.updatedAt)
+                            color: Weather.offline ? Theme.flameGlow : Theme.faint
+                            font.family: Theme.font
+                            font.pixelSize: 8.5 * root.s
+                            font.weight: Font.Medium
+                            font.features: {
+                                "tnum": 1
+                            }
+                        }
+                        Item {
+                            id: refreshBtn
+                            width: 13 * root.s
+                            height: 13 * root.s
+
+                            Accessible.role: Accessible.Button
+                            Accessible.name: "Refresh weather"
+                            Accessible.onPressAction: Weather.reload()
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 17 * root.s
+                                height: 17 * root.s
+                                radius: width / 2
+                                color: refreshArea.containsMouse ? Theme.frameBg : "transparent"
+                                Behavior on color {
+                                    ColorAnimation {
+                                        duration: Motion.fast
+                                    }
+                                }
+                            }
+                            GlyphIcon {
+                                id: refreshIcon
+                                anchors.centerIn: parent
+                                width: 9.5 * root.s
+                                height: 9.5 * root.s
+                                name: "reboot"
+                                color: refreshArea.containsMouse || Weather.busy ? Theme.subtle : Theme.faint
+                                stroke: 2
+                                opacity: Flags.reduceMotion && Weather.busy ? 0.5 : 1
+
+                                NumberAnimation on rotation {
+                                    running: Weather.busy && !Flags.reduceMotion
+                                    loops: Animation.Infinite
+                                    alwaysRunToEnd: true
+                                    from: 0
+                                    to: 360
+                                    duration: 800
+                                    easing.type: Easing.InOutQuad
+                                }
+                            }
+                            MouseArea {
+                                id: refreshArea
+                                anchors.fill: parent
+                                anchors.margins: -3 * root.s
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: Weather.reload()
+                            }
+                        }
+                    }
                 }
             }
 
-            Row {
+            /** Today's high and low, with the current humidity on the right. */
+            Item {
                 width: parent.width
-                spacing: 8 * root.s
+                height: 14 * root.s
 
-                /**
-                 * IP geolocation only ever resolves to the ISP city, so the town
-                 * is editable in place: tap to type, which sets Flags.weatherCity
-                 * and re-geocodes through Open-Meteo for the exact spot. Blank it
-                 * to fall back to auto IP detection.
-                 */
-                Item {
-                    id: cityBox
+                Row {
+                    anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width - humidityRow.width - 8 * root.s
-                    height: 14 * root.s
+                    visible: Weather.hasRange
+                    spacing: 9 * root.s
 
-                    property bool editing: false
+                    Repeater {
+                        model: [
+                            {
+                                k: "H",
+                                v: Weather.tempHigh
+                            },
+                            {
+                                k: "L",
+                                v: Weather.tempLow
+                            }
+                        ]
 
-                    Text {
-                        visible: !cityBox.editing
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: Weather.city.length > 0 ? Weather.city : "set town"
-                        color: cityArea.containsMouse ? Theme.subtle : Theme.dim
-                        font.family: Theme.font
-                        font.pixelSize: 9 * root.s
-                        font.weight: Font.Medium
-                        font.capitalization: Font.AllUppercase
-                        font.letterSpacing: 0.8 * root.s
-                        elide: Text.ElideRight
-                    }
-                    MouseArea {
-                        id: cityArea
-                        visible: !cityBox.editing
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            cityField.text = Flags.weatherCity;
-                            cityBox.editing = true;
-                            cityField.forceActiveFocus();
-                            cityField.selectAll();
+                        Row {
+                            id: rangeCell
+                            required property var modelData
+                            spacing: 3 * root.s
+
+                            Text {
+                                anchors.baseline: rangeVal.baseline
+                                text: rangeCell.modelData.k
+                                color: Theme.faint
+                                font.family: Theme.font
+                                font.pixelSize: 9 * root.s
+                                font.weight: Font.DemiBold
+                                font.letterSpacing: 0.8 * root.s
+                            }
+                            Text {
+                                id: rangeVal
+                                text: rangeCell.modelData.v + "°"
+                                color: Theme.subtle
+                                font.family: Theme.font
+                                font.pixelSize: 9.5 * root.s
+                                font.weight: Font.Medium
+                                font.features: {
+                                    "tnum": 1
+                                }
+                            }
                         }
-                    }
-                    TextField {
-                        id: cityField
-                        visible: cityBox.editing
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        background: null
-                        padding: 0
-                        verticalAlignment: TextInput.AlignVCenter
-                        color: Theme.cream
-                        font.family: Theme.font
-                        font.pixelSize: 9 * root.s
-                        font.weight: Font.Medium
-                        font.capitalization: Font.AllUppercase
-                        font.letterSpacing: 0.8 * root.s
-                        placeholderText: "town"
-                        placeholderTextColor: Theme.faint
-                        selectByMouse: true
-                        selectionColor: Theme.verm
-                        onAccepted: {
-                            Flags.weatherCity = text.trim();
-                            cityBox.editing = false;
-                        }
-                        Keys.onEscapePressed: cityBox.editing = false
-                        onActiveFocusChanged: if (!activeFocus)
-                            cityBox.editing = false
                     }
                 }
                 Row {
                     id: humidityRow
+                    anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 3 * root.s
 
@@ -450,6 +498,84 @@ PillSurface {
                 }
             }
 
+            /** Current US AQI with its category; the dot warms as the air worsens. */
+            Row {
+                visible: Weather.aqi >= 0
+                width: parent.width
+                spacing: 3 * root.s
+
+                readonly property color tone: Weather.aqi > 200 ? Theme.vermLit : Weather.aqi > 100 ? Theme.flameGlow : Weather.aqi > 50 ? Theme.todayWarm : Theme.subtle
+
+                Text {
+                    id: aqiKey
+                    anchors.baseline: aqiVal.baseline
+                    text: "AQI"
+                    color: Theme.faint
+                    font.family: Theme.font
+                    font.pixelSize: 9 * root.s
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: 0.8 * root.s
+                }
+                Text {
+                    id: aqiVal
+                    text: Weather.aqi
+                    color: Theme.subtle
+                    font.family: Theme.font
+                    font.pixelSize: 9.5 * root.s
+                    font.weight: Font.Medium
+                    font.features: {
+                        "tnum": 1
+                    }
+                }
+                Item {
+                    width: 6 * root.s
+                    height: 1
+                }
+                Rectangle {
+                    anchors.verticalCenter: aqiVal.verticalCenter
+                    width: 5 * root.s
+                    height: 5 * root.s
+                    radius: width / 2
+                    color: parent.tone
+                }
+                Text {
+                    anchors.baseline: aqiVal.baseline
+                    width: parent.width - aqiKey.width - aqiVal.width - 20 * root.s
+                    elide: Text.ElideRight
+                    text: Weather.aqiLabel(Weather.aqi)
+                    color: Weather.aqi > 100 ? parent.tone : Theme.subtle
+                    font.family: Theme.font
+                    font.pixelSize: 9.5 * root.s
+                    font.weight: Font.Medium
+                }
+            }
+
+            /** Only while rain is still ahead today; a dry day drops the line entirely. */
+            Row {
+                visible: Weather.rainToday.length > 0
+                width: parent.width
+                spacing: 5 * root.s
+
+                GlyphIcon {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 12 * root.s
+                    height: 12 * root.s
+                    name: Weather.rainToday.indexOf("Thunder") === 0 ? "cloud-lightning" : "cloud-rain"
+                    color: Weather.rainSevere ? Theme.todayWarm : Theme.subtle
+                    stroke: 1.7
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - 17 * root.s
+                    elide: Text.ElideRight
+                    text: Weather.rainToday
+                    color: Weather.rainSevere ? Theme.cream : Theme.subtle
+                    font.family: Theme.font
+                    font.pixelSize: 9.5 * root.s
+                    font.weight: Font.Medium
+                }
+            }
+
             Rectangle {
                 width: wxCol.width
                 height: 1
@@ -460,7 +586,8 @@ PillSurface {
                 width: wxCol.width
 
                 Repeater {
-                    model: Weather.daily.slice(0, 4)
+                    /** The next four days, starting tomorrow (index 0 is today). */
+                    model: Weather.daily.slice(1, 5)
 
                     Column {
                         id: dayCol
@@ -495,30 +622,6 @@ PillSurface {
                             font.weight: Font.Medium
                             font.features: {
                                 "tnum": 1
-                            }
-                        }
-                        Row {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            spacing: 2 * root.s
-
-                            GlyphIcon {
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 9 * root.s
-                                height: 9 * root.s
-                                name: "droplet"
-                                color: Theme.faint
-                                stroke: 1.6
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: dayCol.modelData.rh + "%"
-                                color: Theme.faint
-                                font.family: Theme.font
-                                font.pixelSize: 8.5 * root.s
-                                font.weight: Font.Medium
-                                font.features: {
-                                    "tnum": 1
-                                }
                             }
                         }
                     }

@@ -525,6 +525,13 @@ ShellRoot {
                         e.accepted = true;
                         return;
                     }
+                    /** R on the calendar refreshes the weather panel (its text fields keep the key while typing). */
+                    if (pill.calendarOpen && e.key === Qt.Key_R && !(e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+                        if (!e.isAutoRepeat)
+                            Weather.reload();
+                        e.accepted = true;
+                        return;
+                    }
                     if (e.key !== Qt.Key_Return && e.key !== Qt.Key_Enter && e.key !== Qt.Key_Space)
                         return;
                     if (pill.wallpaperOpen) {
