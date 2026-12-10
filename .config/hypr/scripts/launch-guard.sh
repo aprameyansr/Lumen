@@ -14,10 +14,15 @@ case "$1" in
 		[ -e "$1" ] || { healed="$("$(dirname "$0")/appimage-install.sh" heal "$1" 2>/dev/null)" && set -- "$healed" "${@:2}"; } ;;
 esac
 
+app="$(basename -- "$1")"
 SECONDS=0
 "$@" 2>&1 >/dev/null | { head -c "$cap" >"$tmp"; cat >/dev/null; }
 rc=${PIPESTATUS[0]}
 [ "$rc" -ne 0 ] && [ "$SECONDS" -lt "$window" ] || exit 0
+# Electron single-instance apps can return 130 after forwarding the launch to
+# the existing process. Treat that as a successful handoff when that process
+# is still alive; preserve notifications for genuine launch failures.
+[ "$rc" -eq 130 ] && command -v pgrep >/dev/null && pgrep -x -- "$app" >/dev/null && exit 0
 
 err="$(cat "$tmp")"
 [ -n "$err" ] || err="(no output)"
