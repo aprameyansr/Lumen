@@ -17,14 +17,18 @@ import Quickshell.Io
  * `targetAborted()` on cancel: `prepareScreen(name)` resolves synchronously to a
  * monitor connector name (`-w DP-1`, falling back to `-w screen`);
  * `prepareWindow()` asks the Snip region selector (Snip.qml) for one combined
- * Window / Region pick — clicking a window snaps to it, dragging draws a
- * freeform region, a whole monitor resolves to its name — and resolves to that
- * `WxH+X+Y` geometry or connector name. Only after
+ * Window / Region pick — clicking a window resolves to `window:<address>`,
+ * dragging draws a freeform `WxH+X+Y` region, a whole monitor resolves to its
+ * connector name. A window is recorded as the window itself (it follows moves
+ * and resizes, and stays clean when covered) through the screencast portal:
+ * the address is written to `$XDG_RUNTIME_DIR/lumen-share-window` and gsr runs
+ * with `-w portal`; xdph's custom picker (hypr/scripts/xdph-picker.sh) answers
+ * with that window so no second picker shows. Only after
  * `targetReady` does the surface run its countdown and call `start(token)`, so
  * the order is pick → countdown → record. Audio uses gsr's device aliases (`default_output` for desktop,
- * `default_input` for the mic) so no device id is ever hardcoded; the surface's
- * faders set the captured level by driving the default sink/source through
- * Pipewire. Stop sends SIGINT, which makes gsr finalise and save the file, then
+ * `default_input` for the mic) so no device id is ever hardcoded. Desktop audio
+ * is always captured; the surface's only audio choice is whether the mic is
+ * mixed in. Stop sends SIGINT, which makes gsr finalise and save the file, then
  * notify-send announces the saved file; a recorder that exits non-zero before it
  * ever started reports its stderr and resets. The on-pill record OSD shows the
  * started/stopped state, so the start is not also pushed as a notification.
@@ -61,7 +65,6 @@ Singleton {
     readonly property string quality: Flags.recordQuality
     readonly property bool captureCursor: Flags.recordCursor
     readonly property bool micOn: Flags.recordMic
-    readonly property bool desktopOn: Flags.recordDesktop
 
     property bool recording: false
     property bool recorderOpen: false
@@ -194,9 +197,7 @@ Singleton {
     }
 
     function audioArg() {
-        var sources = [];
-        if (desktopOn)
-            sources.push("default_output");
+        var sources = ["default_output"];
         if (micOn)
             sources.push("default_input");
         return sources.join("|");
@@ -245,8 +246,11 @@ Singleton {
             targetAborted();
     }
 
+    readonly property string shareRequest: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/lumen-share-window"
+
     function buildArgs(captureToken, file) {
-        var args = ["gpu-screen-recorder", "-w", captureToken, "-f", String(fps), "-q", qualityPreset[quality] || "high", "-cursor", captureCursor ? "yes" : "no", "-fallback-cpu-encoding", "yes"];
+        var target = captureToken.indexOf("window:") === 0 ? "portal" : captureToken;
+        var args = ["gpu-screen-recorder", "-w", target, "-f", String(fps), "-q", qualityPreset[quality] || "high", "-cursor", captureCursor ? "yes" : "no", "-fallback-cpu-encoding", "yes"];
         var a = audioArg();
         if (a.length > 0)
             args = args.concat(["-a", a]);
@@ -256,8 +260,9 @@ Singleton {
 
     /**
      * Begin recording the already-resolved capture token (a monitor name,
-     * `screen` or a WxH+X+Y geometry). Builds the output path, ensures the
-     * directory exists, then launches gsr.
+     * `screen`, a WxH+X+Y geometry or `window:<address>`). Builds the output
+     * path, ensures the directory exists (and for a window, leaves the portal
+     * picker its share request), then launches gsr.
      */
     function start(captureToken) {
         if (recording || recProc.running)
@@ -265,7 +270,8 @@ Singleton {
         var file = outDir + "/recording_" + timestamp() + ".mp4";
         stopGuard.stop();
         forcedStop = false;
-        mkdirProc.command = ["mkdir", "-p", outDir];
+        var win = captureToken.indexOf("window:") === 0 ? captureToken.substring(7) : "";
+        mkdirProc.command = ["sh", "-c", 'mkdir -p "$1" && if [ -n "$3" ]; then printf "%s\\n" "$3" > "$2"; else rm -f -- "$2"; fi', "_", outDir, shareRequest, win];
         mkdirProc.pendingToken = captureToken;
         mkdirProc.pendingFile = file;
         mkdirProc.running = true;

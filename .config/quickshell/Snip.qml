@@ -20,7 +20,11 @@ import "Singletons"
  * frame saved.
  *
  * Drag for a region, click a window to take it, click bare desktop (or Enter)
- * for the whole monitor. Right-click or Shift on release, or the Annotate mode,
+ * for the whole monitor. A clicked window is captured as the window itself
+ * (`grim -T` on its foreign-toplevel id: covered or off-screen parts included,
+ * real alpha kept), falling back to the frozen crop if that fails; for the
+ * recorder it resolves to `window:<address>`, which ScreenRec records through
+ * the screencast portal. Right-click or Shift on release, or the Annotate mode,
  * opens the crop in satty. Hold Space mid-drag to move the selection. Capture
  * copies to the clipboard and saves to $XDG_SCREENSHOTS_DIR (default ~/Pictures/Screenshots).
  *
@@ -120,8 +124,12 @@ Scope {
         Quickshell.execDetached(["bash", "-c", 'rm -f -- "$1"/"$2"-*.ppm', "snip", runDir, stamp]);
     }
 
-    /** Logical rect on `win` → exact physical crop of that monitor's frozen capture. */
-    function capture(win, x, y, w, h, annotate) {
+    /**
+     * Logical rect on `win` → exact physical crop of that monitor's frozen capture.
+     * With `toplevel` (a window's foreign-toplevel id) the script grabs that window
+     * itself instead, and only falls back to the crop if the grab fails.
+     */
+    function capture(win, x, y, w, h, annotate, toplevel) {
         if (leaving)
             return;
         if (recordPick) {
@@ -137,8 +145,22 @@ Scope {
             return;
         }
         leaving = true;
-        Quickshell.execDetached(["bash", "-c", captureScript, "snip", shotPath(win.mon), String(X), String(Y), String(W), String(H), annotate ? "edit" : "copy", saveDir, runDir, stamp]);
+        Quickshell.execDetached(["bash", "-c", captureScript, "snip", shotPath(win.mon), String(X), String(Y), String(W), String(H), annotate ? "edit" : "copy", saveDir, runDir, stamp, toplevel || ""]);
         closeLater.restart();
+    }
+
+    /** A clicked window: the window itself, or for the recorder its `window:<address>` token. */
+    function captureWindow(win, t, annotate) {
+        if (leaving)
+            return;
+        if (recordPick && t.address) {
+            leaving = true;
+            Quickshell.execDetached(["bash", "-c", 'rm -f -- "$1"/"$2"-*.ppm', "snip", runDir, stamp]);
+            closeLater.restart();
+            ScreenRec.regionPicked("window:" + t.address);
+            return;
+        }
+        capture(win, win.snapX(t.x), win.snapY(t.y), win.snapX(t.x + t.w) - win.snapX(t.x), win.snapY(t.y + t.h) - win.snapY(t.y), annotate, t.stableId);
     }
 
     /**
@@ -181,14 +203,18 @@ printf \'{"ok":[%s],"clients":%s,"monitors":%s,"rounding":%s,"border":%s}\' "${o
 '
 
     readonly property string captureScript: '
-src=$1; x=$2; y=$3; w=$4; h=$5; mode=$6; save=$7; dir=$8; stamp=$9
+src=$1; x=$2; y=$3; w=$4; h=$5; mode=$6; save=$7; dir=$8; stamp=$9; toplevel=${10}
 # Annotate hands satty an uncompressed PNM: no PNG encode before the window opens.
 img="$dir/$stamp-shot.png"
 [ "$mode" = edit ] && img="$dir/$stamp-shot.pnm"
+# A window grabs itself; PNG throughout so its alpha survives. Failing that, crop the frozen frame.
+if [ -n "$toplevel" ] && grim -T "$toplevel" "$dir/$stamp-win.png" 2>/dev/null && [ -s "$dir/$stamp-win.png" ]; then
+  src="$dir/$stamp-win.png"; w=0; img="$dir/$stamp-shot.png"
+fi
 crop=(-crop "${w}x${h}+${x}+${y}" +repage)
 [ "$w" = 0 ] && crop=()
 magick "$src" "${crop[@]}" "$img"; ok=$?
-rm -f -- "$dir/$stamp"-*.ppm
+rm -f -- "$dir/$stamp"-*.ppm "$dir/$stamp-win.png"
 if [ "$ok" -ne 0 ]; then
   notify-send -a Screenshot -u critical "Screenshot failed" "Could not crop the capture."
   exit 1
@@ -399,6 +425,8 @@ esac
                             continue;
                         const entry = DesktopEntries.heuristicLookup(c.class);
                         out.push({
+                            address: c.address,
+                            stableId: c.stableId || "",
                             x: x0,
                             y: y0,
                             w: x1 - x0,
@@ -542,7 +570,7 @@ esac
                             break;
                         }
                     if (t)
-                        root.capture(win, snapX(t.x), snapY(t.y), snapX(t.x + t.w) - snapX(t.x), snapY(t.y + t.h) - snapY(t.y), annotate);
+                        root.captureWindow(win, t, annotate);
                     else
                         root.captureScreen(win, annotate);
                 }

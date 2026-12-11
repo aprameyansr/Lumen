@@ -447,7 +447,7 @@ ShellRoot {
                         pill.keybindsMove(direction);
                         event.accepted = true;
                     } else {
-                        event.accepted = pill.fileShelfMove(direction) || pill.sysmonMove(0, direction) || pill.mixerStep(-direction) || pill.recorderStep(-5 * direction) || pill.settingsMove(direction);
+                        event.accepted = pill.fileShelfMove(direction) || pill.sysmonMove(0, direction) || pill.mixerStep(-direction) || pill.settingsMove(direction);
                     }
                 }
 
@@ -467,8 +467,6 @@ ShellRoot {
                         event.accepted = true;
                     } else if (pill.sysmonOpen) {
                         event.accepted = pill.sysmonMove(direction, 0);
-                    } else if (pill.recorderOpen) {
-                        event.accepted = pill.recorderStep(5 * direction);
                     } else if (pill.settingsLike) {
                         pill.settingsAdjust(direction);
                         event.accepted = true;

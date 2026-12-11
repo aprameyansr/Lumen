@@ -330,14 +330,6 @@ Item {
             ldMixer.page.moveFocus(dir);
     }
 
-    /**
-     * Forward an arrow-key nudge to the open recorder's focused audio fader.
-     * Returns true when the recorder is open and a revealed fader consumed it.
-     */
-    function recorderStep(deltaPct) {
-        return (pill.recorderOpen && ldRecorder.page) ? ldRecorder.page.stepFocused(deltaPct) : false;
-    }
-
     function rowNavSurface() {
         return settingsLike ? pageLoader(surface)?.item : null;
     }
@@ -1557,6 +1549,87 @@ Item {
             }
         }
 
+        /**
+         * Recording indicator: a large dot in the wallpaper accent, left of the
+         * kanji, that breathes and throws a soft ripple while gsr is recording.
+         * It lives beside restRow (not in it) so it can slide in through the
+         * row's leftPadding instead of popping the layout.
+         */
+        Item {
+            id: recDot
+            readonly property real size: 11 * pill.s
+            property real p: ScreenRec.recording ? 1 : 0
+            Behavior on p {
+                NumberAnimation {
+                    duration: Motion.standard
+                    easing.type: Motion.easeStandard
+                }
+            }
+            visible: p > 0.01
+            width: size
+            height: size
+            anchors.verticalCenter: restRow.verticalCenter
+            x: restRow.x + restRow.leftPadding - restRow.spacing - size
+            opacity: p * restRow.opacity
+            scale: 0.4 + 0.6 * p
+
+            Rectangle {
+                id: recHalo
+                anchors.centerIn: parent
+                width: recDot.size
+                height: recDot.size
+                radius: width / 2
+                color: Theme.vermLit
+                opacity: 0
+            }
+            Rectangle {
+                id: recCore
+                anchors.centerIn: parent
+                width: recDot.size
+                height: recDot.size
+                radius: width / 2
+                color: Theme.vermLit
+            }
+            ParallelAnimation {
+                running: recDot.visible
+                loops: Animation.Infinite
+                SequentialAnimation {
+                    NumberAnimation {
+                        target: recCore
+                        property: "scale"
+                        from: 1
+                        to: 0.78
+                        duration: 700
+                        easing.type: Easing.InOutSine
+                    }
+                    NumberAnimation {
+                        target: recCore
+                        property: "scale"
+                        from: 0.78
+                        to: 1
+                        duration: 700
+                        easing.type: Easing.InOutSine
+                    }
+                }
+                NumberAnimation {
+                    target: recHalo
+                    property: "scale"
+                    from: 1
+                    to: 2.1
+                    duration: 1400
+                    easing.type: Easing.OutCubic
+                }
+                NumberAnimation {
+                    target: recHalo
+                    property: "opacity"
+                    from: 0.45
+                    to: 0
+                    duration: 1400
+                    easing.type: Easing.OutCubic
+                }
+            }
+        }
+
         DictateBars {
             anchors.centerIn: restRow
             width: restRow.width
@@ -1576,6 +1649,8 @@ Item {
             id: restRow
             anchors.centerIn: parent
             spacing: 9 * pill.s
+            /** Room for the recording dot, opened as it slides in so the clock re-centres smoothly. */
+            leftPadding: recDot.p * (recDot.size + spacing)
             opacity: pill.dictateHere ? 0 : 1
             scale: pill.dictateHere ? 0.92 : 1
             Behavior on opacity {

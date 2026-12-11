@@ -4,7 +4,6 @@ import QtQuick
 import QtQuick.Shapes
 import Quickshell.Io
 import Quickshell.Widgets
-import Quickshell.Services.Pipewire
 import "Singletons"
 
 /**
@@ -13,23 +12,23 @@ import "Singletons"
  * a status slot (Idle / pulsing dot + elapsed m:ss / Get ready). A tappable
  * config stage shows the recording spec and folds open an options drawer (Frame
  * rate / Quality MiniSegs and a Capture-cursor toggle). A full-width flame action
- * bar starts, counts down and stops the capture; two compact audio rows expose
- * the captured mic and desktop levels on flat-tick faders; a horizontal filmstrip
- * lists recent clips.
+ * bar starts, counts down and stops the capture; a single row toggles whether
+ * the mic is recorded (desktop audio always is); a horizontal filmstrip lists
+ * recent clips.
  *
  * The flow is chill: the user picks WHAT to record at leisure with nothing
  * recording yet, THEN a pre-roll countdown runs, THEN gsr records. Pressing while
  * idle opens an in-surface source chooser with two choices — Screen and Window /
  * Region. Screen resolves to a monitor (a sub-chooser of the connected screens
  * when more than one) via ScreenRec.prepareScreen; Window / Region opens the
- * Snip region selector (prepareWindow) so a click snaps to a window and a drag
- * draws a freeform region, captured as a static rectangle.
+ * Snip region selector (prepareWindow) so a click picks a window, recorded as
+ * the window itself through the screencast portal, and a drag draws a freeform
+ * region, captured as a static rectangle.
  * Either resolves to ScreenRec.targetReady(token), at which point the
  * Flags.recordCountdown countdown runs (the bar fills over it, tap cancels) and
  * then gsr starts. Zero countdown starts at once; a cancelled pick aborts
- * cleanly. Pressing while recording stops and saves. Audio faders drive the
- * default Pipewire sink and source levels, matching what gsr captures via its
- * default_output / default_input aliases.
+ * cleanly. Pressing while recording stops and saves. Audio is gsr's
+ * default_output alias, plus default_input when the mic toggle is on.
  */
 PillSurface {
     id: root
@@ -43,9 +42,6 @@ PillSurface {
 
     property string screenName: ""
 
-    readonly property var sink: Pipewire.defaultAudioSink
-    readonly property var source: Pipewire.defaultAudioSource
-
     readonly property int countdown: ScreenRec.countdown
     readonly property bool counting: ScreenRec.counting
     property int elapsed: 0
@@ -53,13 +49,6 @@ PillSurface {
     property bool drawerOpen: false
     property bool chooserOpen: false
     property bool screenChooserOpen: false
-
-    /**
-     * Audio-fader keyboard focus index: 0 mic, 1 desktop, -1 none. Only an
-     * enabled (toggled-on) fader accepts the focus; the host's hover and arrow
-     * keys set it.
-     */
-    property int faderFocus: -1
 
     readonly property point recPoint: {
         void root.width;
@@ -134,32 +123,10 @@ PillSurface {
         ScreenRec.prepareScreen(name);
     }
 
-    /**
-     * Step the focused audio fader by `deltaPct`; returns true when an enabled
-     * fader consumed it. Mirrors the mixer's stepFocused so the host can route
-     * scroll-wheel and arrow keys here.
-     */
-    function stepFocused(deltaPct) {
-        if (faderFocus === 0 && ScreenRec.micOn && root.source && root.source.audio) {
-            root.source.audio.volume = Math.max(0, Math.min(1, root.source.audio.volume + deltaPct / 100));
-            return true;
-        }
-        if (faderFocus === 1 && ScreenRec.desktopOn && root.sink && root.sink.audio) {
-            root.sink.audio.volume = Math.max(0, Math.min(1, root.sink.audio.volume + deltaPct / 100));
-            return true;
-        }
-        return false;
-    }
-
-    PwObjectTracker {
-        objects: [root.sink, root.source].filter(Boolean)
-    }
-
     onActiveChanged: {
         ScreenRec.recorderOpen = active;
         if (active) {
             ScreenRec.refreshRecent();
-            faderFocus = -1;
             drawerOpen = false;
             chooserOpen = false;
             screenChooserOpen = false;
@@ -288,84 +255,6 @@ PillSurface {
             anchors.verticalCenter: parent.verticalCenter
             width: childrenRect.width
             height: childrenRect.height
-        }
-    }
-
-    /**
-     * Compact audio row: a glyph, a label, a flat-tick fader and a percent
-     * readout. The fader dims and stops accepting input when its audio is off.
-     */
-    component AudioRow: Item {
-        id: arow
-        property string glyph: ""
-        property string name: ""
-        property bool on: false
-        property int faderIndex: -1
-        property real level: 0.5
-        signal faderMoved(real v)
-
-        width: parent ? parent.width : 0
-        height: 27 * root.s
-
-        GlyphIcon {
-            id: rowGlyph
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            width: 16 * root.s
-            height: 16 * root.s
-            name: arow.glyph
-            color: arow.on ? Theme.vermLit : Theme.iconDim
-            stroke: 1.7
-        }
-
-        Text {
-            id: rowName
-            anchors.left: rowGlyph.right
-            anchors.leftMargin: 11 * root.s
-            anchors.verticalCenter: parent.verticalCenter
-            width: 76 * root.s
-            text: arow.name
-            color: arow.on ? Theme.cream : Theme.subtle
-            font.family: Theme.font
-            font.pixelSize: 11.5 * root.s
-            font.weight: Font.DemiBold
-            elide: Text.ElideRight
-        }
-
-        HFader {
-            id: fader
-            anchors.left: rowName.right
-            anchors.leftMargin: 4 * root.s
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            s: root.s
-            on: arow.on
-            value: arow.level
-            focused: arow.on && root.faderFocus === arow.faderIndex
-            onMoved: v => arow.faderMoved(v)
-            onFocusRequested: root.faderFocus = arow.faderIndex
-
-            HoverHandler {
-                onHoveredChanged: if (hovered && arow.on)
-                    root.faderFocus = arow.faderIndex
-            }
-
-            MouseArea {
-                anchors.fill: parent
-                acceptedButtons: Qt.NoButton
-                enabled: arow.on
-                property real acc: 0
-                onWheel: event => {
-                    root.faderFocus = arow.faderIndex;
-                    acc += event.angleDelta.y / 120;
-                    const notches = Math.trunc(acc);
-                    if (notches !== 0) {
-                        root.stepFocused(notches * 5);
-                        acc -= notches;
-                    }
-                    event.accepted = true;
-                }
-            }
         }
     }
 
@@ -1110,45 +999,58 @@ PillSurface {
             height: 11 * root.s
         }
 
-        AudioRow {
-            glyph: "mic"
-            name: "Microphone"
-            on: ScreenRec.micOn
-            faderIndex: 0
-            level: root.source && root.source.audio ? root.source.audio.volume : 0
-            onFaderMoved: v => {
-                if (root.source && root.source.audio)
-                    root.source.audio.volume = v;
+        /**
+         * Microphone toggle row: glyph, label and a switch. Desktop
+         * audio is always recorded, so this is the surface's only audio choice; the
+         * whole row toggles.
+         */
+        Item {
+            id: mrow
+            property bool on: ScreenRec.micOn
+
+            width: parent.width
+            height: 27 * root.s
+
+            GlyphIcon {
+                id: micGlyph
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: 16 * root.s
+                height: 16 * root.s
+                name: "mic"
+                color: mrow.on ? Theme.vermLit : Theme.iconDim
+                stroke: 1.7
+            }
+
+            Text {
+                anchors.left: micGlyph.right
+                anchors.leftMargin: 11 * root.s
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Record microphone"
+                color: mrow.on ? Theme.cream : Theme.subtle
+                font.family: Theme.font
+                font.pixelSize: 11.5 * root.s
+                font.weight: Font.DemiBold
+            }
+
+            Row {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 9 * root.s
+
+                LinkToggle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    s: root.s
+                    on: mrow.on
+                    onToggled: Flags.recordMic = !Flags.recordMic
+                }
             }
 
             MouseArea {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                width: 80 * root.s
-                height: parent.height
+                anchors.fill: parent
+                z: -1
                 cursorShape: Qt.PointingHandCursor
                 onClicked: Flags.recordMic = !Flags.recordMic
-            }
-        }
-
-        AudioRow {
-            glyph: "speaker"
-            name: "Desktop"
-            on: ScreenRec.desktopOn
-            faderIndex: 1
-            level: root.sink && root.sink.audio ? root.sink.audio.volume : 0
-            onFaderMoved: v => {
-                if (root.sink && root.sink.audio)
-                    root.sink.audio.volume = v;
-            }
-
-            MouseArea {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                width: 80 * root.s
-                height: parent.height
-                cursorShape: Qt.PointingHandCursor
-                onClicked: Flags.recordDesktop = !Flags.recordDesktop
             }
         }
 
