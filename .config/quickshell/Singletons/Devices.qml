@@ -43,6 +43,7 @@ Singleton {
     function setBacklight(pct) {
         root.backlightPct = Math.round(Math.max(1, Math.min(100, pct)));
         root.liveSent = -1;
+        selfWrite.restart();
         Quickshell.execDetached(["brightnessctl", "set", root.backlightPct + "%"]);
     }
 
@@ -57,6 +58,7 @@ Singleton {
     function setBacklightLive(pct) {
         root.backlightPct = Math.round(Math.max(1, Math.min(100, pct)));
         root.liveWant = root.backlightPct;
+        selfWrite.restart();
         if (!blLive.running)
             root.pushLive();
     }
@@ -72,6 +74,26 @@ Singleton {
     Process {
         id: blLive
         onExited: root.pushLive()
+    }
+
+    /**
+     * Follow brightness changes made outside the mixer (hotkeys, other tools)
+     * via the Backlight watcher, so an open mixer fader moves with them. Our own
+     * writes hold this off briefly: sysfs rounds the percent back slightly
+     * differently, which would otherwise make a dragged fader jitter.
+     */
+    Timer {
+        id: selfWrite
+        interval: 400
+    }
+
+    Connections {
+        target: Backlight
+        function onLastPctChanged() {
+            if (Backlight.lastPct < 0 || selfWrite.running || blLive.running)
+                return;
+            root.backlightPct = Math.max(1, Math.min(100, Backlight.lastPct));
+        }
     }
 
     /**
